@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Street Lights — Dashboard</title>
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="style.css">
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Minimal styling -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <header>
+    <h1>🚦 Smart Street Lights — Monitoring Dashboard</h1>
+  </header>
+
+  <div class="container grid">
+    <!-- Left: Table & Controls -->
+    <section class="card" aria-label="controls-and-table">
+      <div class="card-body">
+        <h2>Lights List</h2>
+        <div class="controls">
+          <input id="search" class="input" placeholder="Search by ID or location…" />
+          <select id="statusFilter" title="Filter by status">
+            <option value="All">All</option>
+            <option value="Faulty">Faulty</option>
+            <option value="Good">Good</option>
+          </select>
+          <button class="primary" id="resetView">Reset Map View</button>
+          <button id="refresh">Refresh Data</button>
+        </div>
+
+        <div style="max-height:520px;overflow:auto;border-radius:12px;border:1px solid #1f2937">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:90px">ID</th>
+                <th>Location</th>
+                <th>Status</th>
+                <th style="width:160px">Last Update</th>
+                <th style="width:220px">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Map -->
+    <section class="card" aria-label="map">
+      <div class="card-body">
+        <h2>Map</h2>
+        <div id="map"></div>
+        <div class="legend">
+          <div class="dot good"></div> Good
+          <div class="dot bad" style="margin-left:12px"></div> Faulty
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // ======= Demo Data =======
+    const lights = [
+      { "id": 1, "status": "Good", "lat": 16.4415, "lng": 80.6208, "location": "KL University Main Gate" },
+      { "id": 2, "status": "Faulty", "lat": 16.4422, "lng": 80.6225, "location": "Vaddeswaram Road Junction" },
+      { "id": 3, "status": "Good", "lat": 16.4430, "lng": 80.6241, "location": "Vaddeswaram Bus Stop" },
+      { "id": 4, "status": "Faulty", "lat": 16.4448, "lng": 80.6260, "location": "Near Vaddeswaram Bridge" },
+      { "id": 5, "status": "Good", "lat": 16.4461, "lng": 80.6279, "location": "Village Center" },
+      { "id": 6, "status": "Faulty", "lat": 16.4473, "lng": 80.6292, "location": "Canal Road Junction" },
+      { "id": 7, "status": "Good", "lat": 16.4485, "lng": 80.6310, "location": "Vaddeswaram Market Road" },
+      { "id": 8, "status": "Good", "lat": 16.4498, "lng": 80.6327, "location": "Near Hanuman Temple" },
+      { "id": 9, "status": "Faulty", "lat": 16.4510, "lng": 80.6343, "location": "School Road Junction" },
+      { "id": 10, "status": "Good", "lat": 16.4521, "lng": 80.6359, "location": "Village Playground" },
+      { "id": 11, "status": "Faulty", "lat": 16.4533, "lng": 80.6375, "location": "Post Office Road" },
+      { "id": 12, "status": "Good", "lat": 16.4545, "lng": 80.6391, "location": "Railway Crossing Road" },
+      { "id": 13, "status": "Faulty", "lat": 16.4556, "lng": 80.6407, "location": "Temple Street Junction" },
+      { "id": 14, "status": "Good", "lat": 16.4568, "lng": 80.6423, "location": "Village End Road" },
+      { "id": 15, "status": "Faulty", "lat": 16.4580, "lng": 80.6439, "location": "Near Krishna River Bank" }
+    ].map(l => ({ ...l, updatedAt: new Date().toISOString().slice(0,16).replace('T',' ') }));
+
+    // ======= Map Setup =======
+    const map = L.map('map');
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+
+    function markerColor(status){
+      return status === 'Faulty' ? '#dc2626' : '#16a34a';
+    }
+
+    function addMarker(light){
+      const m = L.circleMarker([light.lat, light.lng], {
+        radius: 8,
+        weight: 2,
+        color: markerColor(light.status),
+        fillColor: markerColor(light.status),
+        fillOpacity: .8
+      }).addTo(markersLayer);
+      m.bindPopup(`<b>${light.location}</b><br>Status: ${light.status}<br>Updated: ${light.updatedAt}`);
+      return m;
+    }
+
+    function fitToMarkers() {
+      const group = L.featureGroup(markersLayer.getLayers());
+      try {
+        map.fitBounds(group.getBounds(), { padding: [30, 30] });
+      } catch(err) {
+        map.setView([lights[0].lat, lights[0].lng], 14);
+      }
+    }
+
+    // ======= Table + Filters =======
+    const tableBody = document.getElementById('tableBody');
+    const searchInput = document.getElementById('search');
+    const statusFilter = document.getElementById('statusFilter');
+
+    function passesFilter(light){
+      const q = searchInput.value.trim().toLowerCase();
+      const matchQuery = !q || light.id.toString().includes(q) || light.location.toLowerCase().includes(q);
+      const matchStatus = statusFilter.value === 'All' || statusFilter.value === light.status;
+      return matchQuery && matchStatus;
+    }
+
+    function render() {
+      tableBody.innerHTML = '';
+      markersLayer.clearLayers();
+
+      const filtered = lights.filter(passesFilter);
+
+      filtered.forEach(light => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${light.id}</td>
+          <td>${light.location}</td>
+          <td>
+            <span class="badge ${light.status === 'Faulty' ? 'bad' : 'good'}">${light.status}</span>
+          </td>
+          <td>${light.updatedAt}</td>
+          <td class="actions">
+            <button onclick="viewOnMap(${light.id})">View</button>
+            <a class="link" href="https://www.google.com/maps/dir/?api=1&destination=${light.lat},${light.lng}" target="_blank" rel="noreferrer">Get Directions</a>
+          </td>`;
+        tableBody.appendChild(tr);
+
+        const mk = addMarker(light);
+        mk._lightId = light.id;
+      });
+
+      fitToMarkers();
+    }
+
+    window.viewOnMap = function(id){
+      const layer = markersLayer.getLayers().find(l => l._lightId === id);
+      if(layer){
+        map.setView(layer.getLatLng(), 17);
+        layer.openPopup();
+      }
+    }
+
+    searchInput.addEventListener('input', render);
+    statusFilter.addEventListener('change', render);
+
+    document.getElementById('resetView').addEventListener('click', fitToMarkers);
+    document.getElementById('refresh').addEventListener('click', () => {
+      const any = lights[Math.floor(Math.random()*lights.length)];
+      any.status = any.status === 'Good' ? 'Faulty' : 'Good';
+      any.updatedAt = new Date().toISOString().slice(0,16).replace('T',' ');
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
